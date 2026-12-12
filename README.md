@@ -9,6 +9,8 @@ Personal cross-machine tools and statuslines for CLI coding agents.
 - [`statuslines/codex/statusline.py`](statuslines/codex/statusline.py) — Codex CLI MCP statusline provider modeled after the Agy statusline, showing model/cwd plus session/weekly quota remaining, reset times, and context window usage.
 - [`statuslines/grok/statusline.py`](statuslines/grok/statusline.py) — Grok CLI statusline modeled after the Agy statusline, showing cached plan quota remaining (via `grok usage --json`) and live context window usage.
 - [`pi-watch/`](pi-watch/) — Pi extension package for session-scoped background checks, notifications, and passive Codex usage in the Pi footer.
+- [`agent-mailbox/`](agent-mailbox/) — stdlib-only local SQLite mailbox (`mb`, `mailbox.py`, `listen.py`) for coordinating multiple agents across project worktrees, with project-local `--dir` state, `0600` key files, and a `watch-json` adapter for `pi-watch`.
+- [`skills/agent-mailbox/`](skills/agent-mailbox/SKILL.md) — cross-agent skill teaching Claude Code, Antigravity (`agy`), Codex, Pi, and Grok how to set up and watch a project mailbox.
 
 ## Setup on a new machine
 
@@ -77,3 +79,17 @@ type = "command"
 command = "~/toolbox/statuslines/grok/statusline.py"
 refresh_interval = 300
 ```
+
+### Agent Mailbox & cross-agent skill
+
+No install step is needed for [`agent-mailbox/`](agent-mailbox/) (Python 3 stdlib only). Symlink the shared skill into your agents so every harness knows the protocol:
+
+```sh
+mkdir -p ~/.claude/skills ~/.gemini/config/skills ~/.codex/skills ~/.pi/agent/skills
+ln -sfn "$HOME/toolbox/skills/agent-mailbox" ~/.claude/skills/agent-mailbox
+ln -sfn "$HOME/toolbox/skills/agent-mailbox" ~/.gemini/config/skills/agent-mailbox
+ln -sfn "$HOME/toolbox/skills/agent-mailbox" ~/.codex/skills/agent-mailbox
+ln -sfn "$HOME/toolbox/skills/agent-mailbox" ~/.pi/agent/skills/agent-mailbox
+```
+
+*(Grok CLI automatically discovers skills from `~/.claude/skills`.)*

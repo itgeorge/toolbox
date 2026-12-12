@@ -1,0 +1,57 @@
+#!/bin/sh
+# Project-local mailbox shortcut. Keys stay in <dir>/keys/<name>.key (0600) and never appear in argv or output.
+#
+# Usage:
+#   mb --dir <dir> register <name>
+#   mb --dir <dir> <name> send --to <recipient> [message]
+#   mb --dir <dir> <name> wait [--timeout 300] [--limit 1]
+#   mb --dir <dir> <name> receive [--limit 10]
+#   mb --dir <dir> <name> inbox | history | list
+#   mb --dir <dir> <name> watch-json [--timeout 540]
+#   mb --dir <dir> <name> listen [--timeout 21600] [--out <journal>]
+#
+# AGENT_MAILBOX_DIR may be set instead of passing --dir.
+set -eu
+
+TOOL_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+MB_DIR="${AGENT_MAILBOX_DIR:-}"
+
+if [ "${1:-}" = "--dir" ]; then
+  [ "$#" -ge 2 ] || { echo "mb: --dir requires a path" >&2; exit 2; }
+  MB_DIR="$2"
+  shift 2
+fi
+
+if [ -z "$MB_DIR" ] || [ "$#" -lt 2 ]; then
+  echo "Usage: mb [--dir <mailbox-dir>] register <name>" >&2
+  echo "       mb [--dir <mailbox-dir>] <name> <send|wait|receive|inbox|history|list|watch-json|listen> [args...]" >&2
+  exit 2
+fi
+
+if [ "$1" = "register" ]; then
+  shift
+  [ "$#" -ge 1 ] || { echo "mb: register requires <name>" >&2; exit 2; }
+  WHO="$1"
+  shift
+  exec python3 "$TOOL_DIR/mailbox.py" --dir "$MB_DIR" register --name "$WHO" "$@"
+fi
+
+WHO="$1"
+CMD="$2"
+shift 2
+
+case "$CMD" in
+  send)
+    exec python3 "$TOOL_DIR/mailbox.py" --dir "$MB_DIR" send --from "$WHO" "$@"
+    ;;
+  listen)
+    exec python3 -u "$TOOL_DIR/listen.py" --dir "$MB_DIR" --as "$WHO" "$@"
+    ;;
+  wait|receive|inbox|history|list|watch-json)
+    exec python3 -u "$TOOL_DIR/mailbox.py" --dir "$MB_DIR" "$CMD" --as "$WHO" "$@"
+    ;;
+  *)
+    echo "mb: unknown command '$CMD'" >&2
+    exit 2
+    ;;
+esac
