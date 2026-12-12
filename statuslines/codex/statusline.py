@@ -162,15 +162,66 @@ def pick_windows(rate_limits, model_name):
     return windows
 
 
-def render_context(ctx):
+_MODELS_CACHE = {"path": None, "mtime": None, "windows": {}}
+
+
+def lookup_model_context_window(model):
+    """Fall back to ~/.codex/models_cache.json before a thread's first turn."""
+    model = as_dict(model)
+    keys = []
+    for k in (model.get("id"), model.get("display_name")):
+        if isinstance(k, str) and k:
+            keys.append(k.lower())
+    if not keys:
+        return None
+
+    codex_home = os.path.expanduser(os.environ.get("CODEX_HOME") or "~/.codex")
+    path = os.path.join(codex_home, "models_cache.json")
+    try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        return None
+
+    if _MODELS_CACHE["path"] != path or _MODELS_CACHE["mtime"] != mtime:
+        windows = {}
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            for entry in data.get("models", []):
+                if not isinstance(entry, dict):
+                    continue
+                cw = as_finite_float(entry.get("context_window"))
+                if cw is None or cw <= 0:
+                    continue
+                for field in ("slug", "display_name"):
+                    val = entry.get(field)
+                    if isinstance(val, str) and val:
+                        windows[val.lower()] = cw
+        except (OSError, ValueError, TypeError):
+            windows = {}
+        _MODELS_CACHE.update({"path": path, "mtime": mtime, "windows": windows})
+
+    for key in keys:
+        if key in _MODELS_CACHE["windows"]:
+            return _MODELS_CACHE["windows"][key]
+    return None
+
+
+def render_context(ctx, model=None):
     ctx = as_dict(ctx)
     used_pct = as_finite_float(ctx.get("used_percentage"))
     win_size = as_finite_float(ctx.get("context_window_size"))
+
+    if (win_size is None or win_size <= 0) and model is not None:
+        win_size = lookup_model_context_window(model)
 
     if used_pct is None and win_size and win_size > 0:
         used_toks = as_finite_float(ctx.get("used_tokens"))
         if used_toks is not None:
             used_pct = (used_toks / win_size) * 100.0
+        else:
+            # New thread before turn 1: show 0%/<window> just like Agy.
+            used_pct = 0.0
 
     if used_pct is None and (win_size is None or win_size <= 0):
         return None
@@ -242,7 +293,7 @@ def render_usage_row(state, now_local=None):
     model_name = model.get("display_name") or model.get("id") or ""
 
     windows = pick_windows(account.get("rate_limits"), model_name)
-    ctx_node = render_context(as_dict(thread.get("usage")).get("context"))
+    ctx_node = render_context(as_dict(thread.get("usage")).get("context"), model=model)
 
     segments = []
     if not windows:

@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -127,6 +128,42 @@ class TestCodexStatusline(unittest.TestCase):
         lines = flatten_text(tree).splitlines()
         self.assertEqual(lines[0], "gpt-6.1-sol")
         self.assertEqual(lines[1], "Usage: waiting for quota… | Context: 50%/258k")
+
+    def test_new_thread_falls_back_to_models_cache(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "models_cache.json"), "w", encoding="utf-8") as f:
+                json.dump(
+                    {
+                        "models": [
+                            {
+                                "slug": "gpt-6.1-sol",
+                                "display_name": "GPT-6.1-Sol",
+                                "context_window": 500000,
+                            }
+                        ]
+                    },
+                    f,
+                )
+            prev = os.environ.get("CODEX_HOME")
+            os.environ["CODEX_HOME"] = tmp
+            try:
+                state = {
+                    "account": {"rate_limits": []},
+                    "thread": {
+                        "model": {"display_name": "GPT-6.1-Sol", "reasoning_level": "high"},
+                        "workspace": {"cwd": "/tmp"},
+                        "usage": {"context": {}},
+                    },
+                }
+                tree = statusline.render(state)
+                lines = flatten_text(tree).splitlines()
+                self.assertEqual(lines[0], "GPT-6.1-Sol (high) · /tmp")
+                self.assertEqual(lines[1], "Usage: waiting for quota… | Context: 0%/500k")
+            finally:
+                if prev is None:
+                    os.environ.pop("CODEX_HOME", None)
+                else:
+                    os.environ["CODEX_HOME"] = prev
 
     def test_empty_and_malformed_state_does_not_crash(self):
         for bad in ({}, None, {"account": None, "thread": None}):
