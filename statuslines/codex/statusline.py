@@ -85,9 +85,12 @@ def fmt_path(cwd):
         return None
     home = os.path.expanduser("~")
     if home and home != "~":
-        if cwd == home:
+        norm_cwd = os.path.normcase(cwd)
+        norm_home = os.path.normcase(home)
+        if norm_cwd == norm_home:
             return "~"
-        if cwd.startswith(home + os.sep):
+        seps = (os.sep, os.altsep) if os.altsep else (os.sep,)
+        if norm_cwd.startswith(norm_home) and cwd[len(home):len(home) + 1] in seps:
             return "~" + cwd[len(home):]
     return cwd
 
@@ -443,7 +446,9 @@ def main():
             reply["error"] = {"code": -32601, "message": "Method not found"}
         except (TypeError, ValueError, AttributeError):
             reply["error"] = {"code": -32602, "message": "Invalid parameters"}
-        print(json.dumps(reply, ensure_ascii=False), flush=True)
+        payload = (json.dumps(reply, ensure_ascii=False) + "\n").encode("utf-8")
+        sys.stdout.buffer.write(payload)
+        sys.stdout.buffer.flush()
 
 
 if __name__ == "__main__":

@@ -211,15 +211,21 @@ class TestCodexStatusline(unittest.TestCase):
                 },
             },
         ]
+        clean_env = {
+            k: v for k, v in os.environ.items()
+            if k.upper() not in ("PYTHONUTF8", "PYTHONIOENCODING")
+        }
         proc = subprocess.run(
             [sys.executable, "-u", script],
-            input="\n".join(json.dumps(r) for r in requests) + "\n",
-            text=True,
+            input=("\n".join(json.dumps(r) for r in requests) + "\n").encode("utf-8"),
             capture_output=True,
             check=True,
             timeout=10,
+            env=clean_env,
         )
-        replies = [json.loads(line) for line in proc.stdout.strip().splitlines()]
+        self.assertNotIn(b"\r\n", proc.stdout)
+        stdout_text = proc.stdout.decode("utf-8")
+        replies = [json.loads(line) for line in stdout_text.strip().splitlines()]
         # Notification produces no reply, so 4 replies total.
         self.assertEqual([r["id"] for r in replies], [1, 2, 3, 4])
 

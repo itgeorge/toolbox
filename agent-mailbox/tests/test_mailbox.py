@@ -15,7 +15,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "mailbox.py"
-MB = ROOT / "mb"
+MB = ROOT / ("mb.cmd" if os.name == "nt" else "mb")
 spec = importlib.util.spec_from_file_location("agent_mailbox", SCRIPT)
 mailbox = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mailbox)
@@ -68,11 +68,14 @@ class MailboxTests(unittest.TestCase):
         received = mailbox.receive(self.db, "codex")
         self.assertEqual([m["id"] for m in received], [first["id"]])
         self.assertIsNotNone(received[0]["received_at"])
-        with mailbox.connect(self.path) as reopened:
+        reopened = mailbox.connect(self.path)
+        try:
             self.assertEqual(mailbox.receive(reopened, "codex")[0]["id"], second["id"])
             self.assertEqual(mailbox.receive(reopened, "codex"), [])
             self.assertEqual(mailbox.receive(reopened, "claude")[0]["body"], "reply")
             self.assertEqual(reopened.execute("SELECT COUNT(*) FROM messages").fetchone()[0], 3)
+        finally:
+            reopened.close()
 
     def test_wait_timeout(self):
         start = time.monotonic()
@@ -138,8 +141,9 @@ class MailboxTests(unittest.TestCase):
         self.assertNotIn("key", data)
         key_file = Path(data["key_file"])
         self.assertEqual(key_file, mb_dir / "keys" / "alice.key")
-        self.assertEqual(stat.S_IMODE(key_file.stat().st_mode), 0o600)
-        self.assertEqual(stat.S_IMODE(key_file.parent.stat().st_mode), 0o700)
+        if os.name == "posix":
+            self.assertEqual(stat.S_IMODE(key_file.stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(key_file.parent.stat().st_mode), 0o700)
         secret = key_file.read_text(encoding="utf-8").strip()
         self.assertNotIn(secret, reg.stdout + reg.stderr)
 
@@ -153,18 +157,22 @@ class MailboxTests(unittest.TestCase):
         )
         self.assertNotEqual(clash.returncode, 0)
         self.assertIn("already exists", clash.stderr)
-        with mailbox.connect(mb_dir / "mailbox.sqlite3") as check_db:
+        check_db = mailbox.connect(mb_dir / "mailbox.sqlite3")
+        try:
             self.assertIsNone(check_db.execute("SELECT 1 FROM accounts WHERE name = 'bob'").fetchone())
+        finally:
+            check_db.close()
 
-        # Broad key file permissions are rejected.
-        key_file.chmod(0o644)
-        bad_perm = subprocess.run(
-            [sys.executable, str(SCRIPT), "--dir", str(mb_dir), "inbox", "--as", "alice"],
-            text=True, capture_output=True, timeout=10, env=self.clean_env(),
-        )
-        self.assertNotEqual(bad_perm.returncode, 0)
-        self.assertIn("permissions are too broad", bad_perm.stderr)
-        key_file.chmod(0o600)
+        # Broad key file permissions are rejected on POSIX.
+        if os.name == "posix":
+            key_file.chmod(0o644)
+            bad_perm = subprocess.run(
+                [sys.executable, str(SCRIPT), "--dir", str(mb_dir), "inbox", "--as", "alice"],
+                text=True, capture_output=True, timeout=10, env=self.clean_env(),
+            )
+            self.assertNotEqual(bad_perm.returncode, 0)
+            self.assertIn("permissions are too broad", bad_perm.stderr)
+            key_file.chmod(0o600)
 
         # Explicit --key-file works too.
         ok = subprocess.run(

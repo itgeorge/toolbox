@@ -118,6 +118,10 @@ def run(args, db_path, key_file, out_path):
 
 
 def main(argv=None):
+    if hasattr(sys.stdin, "reconfigure"):
+        sys.stdin.reconfigure(encoding="utf-8")
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dir", dest="mailbox_dir", type=Path,
                         help="project-local mailbox directory (or AGENT_MAILBOX_DIR)")

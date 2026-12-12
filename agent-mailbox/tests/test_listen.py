@@ -10,7 +10,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 MAILBOX = ROOT / "mailbox.py"
 LISTEN = ROOT / "listen.py"
-MB = ROOT / "mb"
+MB = ROOT / ("mb.cmd" if os.name == "nt" else "mb")
 
 
 class ListenTests(unittest.TestCase):
@@ -112,10 +112,11 @@ class ListenTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(self.out.exists())
         self.assertEqual(self.out.read_text(), "")
-        self.key_file.chmod(0o644)
-        rejected = self.listen("--timeout", "0.03")
-        self.assertEqual(rejected.returncode, 1)
-        self.assertIn("permissions are too broad", rejected.stderr)
+        if os.name == "posix":
+            self.key_file.chmod(0o644)
+            rejected = self.listen("--timeout", "0.03")
+            self.assertEqual(rejected.returncode, 1)
+            self.assertIn("permissions are too broad", rejected.stderr)
 
     def test_journal_survives_forward_failure_for_recovery(self):
         self.send("claude", "COUNCIL relay this")

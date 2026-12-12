@@ -14,6 +14,11 @@
 set -eu
 
 TOOL_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+PYTHON=$(command -v python3 2>/dev/null || command -v python 2>/dev/null || true)
+if [ -z "$PYTHON" ]; then
+  echo "mb: python3 or python not found in PATH" >&2
+  exit 2
+fi
 MB_DIR="${AGENT_MAILBOX_DIR:-}"
 
 if [ "${1:-}" = "--dir" ]; then
@@ -33,7 +38,7 @@ if [ "$1" = "register" ]; then
   [ "$#" -ge 1 ] || { echo "mb: register requires <name>" >&2; exit 2; }
   WHO="$1"
   shift
-  exec python3 "$TOOL_DIR/mailbox.py" --dir "$MB_DIR" register --name "$WHO" "$@"
+  exec "$PYTHON" "$TOOL_DIR/mailbox.py" --dir "$MB_DIR" register --name "$WHO" "$@"
 fi
 
 WHO="$1"
@@ -42,13 +47,13 @@ shift 2
 
 case "$CMD" in
   send)
-    exec python3 "$TOOL_DIR/mailbox.py" --dir "$MB_DIR" send --from "$WHO" "$@"
+    exec "$PYTHON" "$TOOL_DIR/mailbox.py" --dir "$MB_DIR" send --from "$WHO" "$@"
     ;;
   listen)
-    exec python3 -u "$TOOL_DIR/listen.py" --dir "$MB_DIR" --as "$WHO" "$@"
+    exec "$PYTHON" -u "$TOOL_DIR/listen.py" --dir "$MB_DIR" --as "$WHO" "$@"
     ;;
   wait|receive|inbox|history|list|watch-json)
-    exec python3 -u "$TOOL_DIR/mailbox.py" --dir "$MB_DIR" "$CMD" --as "$WHO" "$@"
+    exec "$PYTHON" -u "$TOOL_DIR/mailbox.py" --dir "$MB_DIR" "$CMD" --as "$WHO" "$@"
     ;;
   *)
     echo "mb: unknown command '$CMD'" >&2

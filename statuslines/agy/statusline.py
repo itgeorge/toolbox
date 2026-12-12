@@ -111,6 +111,10 @@ def pick_buckets(quota, model_name):
     return chosen
 
 def main():
+    if hasattr(sys.stdin, "reconfigure"):
+        sys.stdin.reconfigure(encoding="utf-8")
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     raw = sys.stdin.read().strip()
     if not raw:
         return

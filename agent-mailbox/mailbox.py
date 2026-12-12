@@ -224,6 +224,10 @@ def add_auth_args(sub, identity_flag="--as", identity_dest="recipient"):
 
 
 def main(argv=None):
+    if hasattr(sys.stdin, "reconfigure"):
+        sys.stdin.reconfigure(encoding="utf-8")
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--dir", dest="mailbox_dir", type=Path,
