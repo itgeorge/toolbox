@@ -1,6 +1,6 @@
 ---
 name: agent-mailbox
-description: Coordinate multiple local coding agents (Claude Code, Codex, Pi, Antigravity/Gemini, Grok) using the SQLite mailbox in ~/toolbox/agent-mailbox. Use when setting up multi-agent worktree coordination, registering mailbox identities, sending or waiting for peer agent messages, or configuring a harness-native mailbox watcher.
+description: Coordinate multiple local coding agents (Claude Code, Codex, Pi, Antigravity/Gemini, Grok) using the SQLite mailbox in ~/toolbox/agent-mailbox. Use for multi-agent worktree coordination, mailbox registration, sending or receiving peer messages, and watching for mail, including waking an idle Codex thread or deferring delivery until a usage reset.
 ---
 
 # Agent Mailbox
@@ -51,7 +51,7 @@ $MB --dir "$DIR" claude list
 
 ## Watching for incoming mail (per harness)
 
-Sending never wakes an idle agent harness. Rules for watching:
+Sending alone stores mail. To wake an idle session, use a watcher with a way to notify that harness.
 - Maintain **exactly one** active watcher per identity (two watchers will race for messages).
 - Re-arm after each delivery or timeout while peer agents are active, and **stop watching** once no peer agents remain active.
 - Ensure the tool/shell timeout exceeds `--timeout` with margin (e.g. 330s shell timeout for `--timeout 300`).
@@ -63,7 +63,30 @@ Sending never wakes an idle agent harness. Rules for watching:
 | **Antigravity CLI (`agy`)** | `run_command` with `WaitMsBeforeAsync: 1000` and `NotificationTimeoutSeconds: 330`: `$MB --dir "$DIR" gemini wait --timeout 300 --limit 10`. |
 | **Pi (`pi-watch`)** | `/watch --every 5s --timeout 600s exec -- /Users/<you>/toolbox/agent-mailbox/mb --dir "$DIR" codex watch-json --timeout 540` (on Windows, invoke `python C:/Users/<you>/toolbox/agent-mailbox/mb.py ...`; uses the built-in `watch-json` adapter; exits `0` on both mail and empty timeout, nonzero on auth/DB error). Fall back to `mailboxwatcher` only if `pi-watch` is unavailable. |
 | **Grok CLI** | Background task running `$MB --dir "$DIR" grok listen --timeout 21600` (journals to `<DIR>/grok-listener.jsonl` and flushes one JSON line per delivery) or a quiet-timeout `wait` loop. |
-| **Codex CLI** | Bounded `wait --timeout 300` in a background shell / between tasks, or `receive --limit 10` at milestones. |
+| **Codex CLI** | For ongoing monitoring across turns, use the [Codex wake watcher](#codex-wake-watcher). For a single active turn or when wake is unavailable, use bounded `wait --timeout 300` or `receive --limit 10` at milestones. |
+
+### Codex wake watcher
+
+When the user wants ongoing monitoring, use [scripts/codex_wake.py](scripts/codex_wake.py) in the intended local Codex thread. It checks `inbox` every 15 seconds and uses `codex queue --thread <current-thread> --message <fixed-notice> --resume` for new unread IDs. Only the fixed notice enters the prompt. Never interpolate mail, sender names or keys. Waking can spend usage and grants no additional authority.
+
+1. Establish the mailbox directory and identity in the conversation first. Verify the peer's process ID and check for any existing watcher, including older scripts and consuming waits. Reuse a healthy watcher. The helper locks one identity per mailbox.
+2. Run `--check` from the target thread. This checks access and CLI support without queuing a turn or consuming mail. If the thread ID, local daemon or queue support is unavailable, use the active-turn fallback above and report the limitation.
+3. Start the helper in a background process that survives the turn. On Windows PowerShell, set `$dir` to the absolute mailbox path and `$peerPid` to the verified peer PID. Adjust `codex` if registered under another name.
+
+```powershell
+$wake = "$HOME/toolbox/skills/agent-mailbox/scripts/codex_wake.py"
+python "$wake" --dir "$dir" --as codex --check
+# After a successful check and only if no watcher is active
+Start-Process -WindowStyle Hidden -FilePath (Get-Command python.exe).Source -PassThru `
+  -ArgumentList @('"' + $wake + '"', '--dir', '"' + $dir + '"', '--as', 'codex', '--peer-pid', "$peerPid")
+```
+
+On macOS/Linux, run `python3 "$HOME/toolbox/skills/agent-mailbox/scripts/codex_wake.py" --dir "$DIR" --as codex --check` first. Launch the same command with `--peer-pid "$peer_pid"` in place of `--check` using a persistent background shell.
+
+- **Verify** by repeating `--check` after a poll. Confirm the watcher PID, thread and advancing `checked` time. A successful queue can still warn about a failed resume. Check `last_wake` and actual delivery before claiming a wake. Avoid repeated test prompts.
+- **On wake**, use `receive --limit 10` for the established identity until drained. Check `history` for interrupted deliveries. An empty inbox requires no action. Leave the existing watcher in place.
+- **Usage** comes from the current thread's latest local Codex quota event. `--check` shows usage and local reset times even when the statusline tool returns only a UI reference. At 99% or higher in either window, the watcher waits until 30 seconds after the latest limiting reset, then wakes only for unread mail. Empty quota data means timing is unknown and ordinary mail notifications continue.
+- **Stop** by replacing `--check` with `--stop` when coordination ends. Confirm `mode` after the next poll. The watcher also exits when its peer process ends, after handling any pending deferred notification. Recheck after a restart or thread change. Diagnose stopped watchers before relaunching.
 
 ## Delivery & recovery
 
