@@ -32,10 +32,10 @@ def inbox(box, identity):
             if m["recipient"] == identity and type(m["id"]) is int and m["id"] > 0}
 
 
-def quota(log):
-    """Read back to the latest usable Codex snapshot, including across chunk boundaries."""
+def reverse_records(log):
+    """Yield complete JSONL records newest-first without loading the whole session."""
     if log is None:
-        return []
+        return
     with log.open("rb") as f:
         f.seek(0, 2)
         end = f.tell()
@@ -48,19 +48,46 @@ def quota(log):
             if start:
                 carry = rows.pop(0)
             for row in reversed(rows):
-                if b'"token_count"' not in row or b'"rate_limits"' not in row:
-                    continue
-                try:
-                    rec = json.loads(row)
-                except ValueError:
-                    continue
-                event = rec.get("payload") or {}
-                if rec.get("type") != "event_msg" or event.get("type") != "token_count":
-                    continue
-                q = event.get("rate_limits") or {}
-                if q.get("limit_id") == "codex" and q.get("primary"):
-                    return [q[k] for k in ("primary", "secondary") if q.get(k)]
+                if row:
+                    yield row
+
+
+def quota(log):
+    """Read back to the latest usable Codex snapshot, including across chunk boundaries."""
+    for row in reverse_records(log):
+        if b'"token_count"' not in row or b'"rate_limits"' not in row:
+            continue
+        try:
+            rec = json.loads(row)
+        except ValueError:
+            continue
+        event = rec.get("payload") or {}
+        if rec.get("type") != "event_msg" or event.get("type") != "token_count":
+            continue
+        q = event.get("rate_limits") or {}
+        if q.get("limit_id") == "codex" and q.get("primary"):
+            return [q[k] for k in ("primary", "secondary") if q.get(k)]
     return []
+
+
+def turn_active(log):
+    """Return latest task lifecycle state, or None when no lifecycle record is available."""
+    for row in reverse_records(log):
+        if b'"task_started"' not in row and b'"task_complete"' not in row and b'"turn_aborted"' not in row:
+            continue
+        try:
+            rec = json.loads(row)
+        except ValueError:
+            continue
+        event = rec.get("payload") or {}
+        if rec.get("type") != "event_msg":
+            continue
+        kind = event.get("type")
+        if kind == "task_started":
+            return True
+        if kind in ("task_complete", "turn_aborted"):
+            return False
+    return None
 
 
 def delay_until(windows):
@@ -68,7 +95,7 @@ def delay_until(windows):
                 if (w.get("used_percent") or 0) >= 99 and w.get("resets_at")), default=0)
 
 
-def step(state, ids, windows, now, notify):
+def step(state, ids, windows, now, notify, active=False):
     queued = bool(state.get("wake_queued") or state.get("notified"))
     until = delay_until(windows)
     state["mode"] = "watching"
@@ -76,6 +103,12 @@ def step(state, ids, windows, now, notify):
         # An observed empty inbox ends the aggregate notification episode.
         state["wake_queued"] = False
         state["notified"] = []
+    elif active is not False:
+        # Keep new unread mail for an idle transition; active turns are steered
+        # through the skill's milestone checks instead of queued interruptions.
+        # Unknown lifecycle state is held too, avoiding an unsafe interruption.
+        state["mode"] = "active turn" if active else "turn state unknown"
+        state["notified"] = sorted(ids) if queued else []
     elif until > now:
         state["mode"] = "deferred until " + local(until)
         state["wake_queued"] = queued
@@ -169,7 +202,7 @@ def main():
     log = logs[0] if len(logs) == 1 else None
     if args.check:
         windows = quota(log)
-        print(json.dumps(dict(unread=len(inbox(box, args.identity)), watcher=old,
+        print(json.dumps(dict(unread=len(inbox(box, args.identity)), active=turn_active(log), watcher=old,
                               quota=[dict(used_percent=w.get("used_percent"),
                                           minutes=w.get("window_minutes"),
                                           reset=local(w["resets_at"]) if w.get("resets_at") else None)
@@ -183,9 +216,12 @@ def main():
             lock_identity(lock)
         except OSError:
             parser.error("cannot lock identity, check for an existing watcher")
-        state = dict(pid=os.getpid(), peer=args.peer_pid, thread=thread, run=uuid.uuid4().hex)
+        state = dict(pid=os.getpid(), peer=args.peer_pid, thread=thread, run=uuid.uuid4().hex,
+                     wake_queued=False)
         if old.get("thread") == thread:
             state["notified"] = old.get("notified", [])
+            # Preserve the in-flight wake episode across watcher restarts.
+            state["wake_queued"] = bool(state["wake_queued"] or state["notified"])
 
         def save():
             state["checked"] = local(time.time())
@@ -201,7 +237,7 @@ def main():
                 alive = running()
                 ids = inbox(box, args.identity)
                 step(state, ids, quota(log) if ids else [], time.time(),
-                     lambda: enqueue(exe, thread))
+                     lambda: enqueue(exe, thread), active=turn_active(log))
                 if not alive and state["mode"] == "watching":
                     state["mode"] = "peer exited"
                     break

@@ -2,6 +2,7 @@ import importlib.util
 from io import BytesIO
 import json
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -74,6 +75,23 @@ class QuotaTests(unittest.TestCase):
         with patch.object(Path, "open", return_value=BytesIO(text.encode("utf-8"))):
             self.assertEqual(codex_wake.quota(Path("synthetic-codex-log.jsonl")), [])
 
+    def test_reads_latest_lifecycle_marker_from_synthetic_log(self):
+        records = [
+            {"type": "event_msg", "payload": {"type": "task_started"}},
+            {"type": "event_msg", "payload": {"type": "token_count"}},
+            {"type": "event_msg", "payload": {"type": "task_complete"}},
+            {"type": "event_msg", "payload": {"type": "task_started"}},
+        ]
+        with tempfile.TemporaryDirectory() as temp:
+            log = Path(temp) / "synthetic-session.jsonl"
+            log.write_text("\n".join(json.dumps(item) for item in records) + "\n", encoding="utf-8")
+            self.assertTrue(codex_wake.turn_active(log))
+            with log.open("a", encoding="utf-8") as f:
+                f.write(json.dumps({"type": "event_msg", "payload": {"type": "turn_aborted"}}) + "\n")
+            self.assertFalse(codex_wake.turn_active(log))
+            log.write_text(json.dumps({"type": "response_item", "payload": {"type": "task_started"}}), encoding="utf-8")
+            self.assertIsNone(codex_wake.turn_active(log))
+
 
 class StepTests(unittest.TestCase):
     def setUp(self):
@@ -104,6 +122,67 @@ class StepTests(unittest.TestCase):
         codex_wake.step(state, set(), [], now + 3, self.notify)
         codex_wake.step(state, {4}, [], now + 4, self.notify)
         self.assertEqual(self.calls, ["wake", "wake"])
+
+    def test_active_turn_collects_mail_without_queue_then_wakes_when_idle(self):
+        state = {"notified": []}
+        now = 1_800_000_000
+        codex_wake.step(state, {1}, [], now, self.notify, active=True)
+        # A is read, and B arrives before the next poll; B must remain pending.
+        codex_wake.step(state, {2}, [], now + 1, self.notify, active=True)
+        self.assertEqual(self.calls, [])
+        codex_wake.step(state, {2}, [], now + 2, self.notify, active=False)
+        self.assertEqual(self.calls, ["wake"])
+        self.assertEqual(state["notified"], [2])
+
+    def test_inbox_empty_then_refilled_during_same_active_turn_does_not_queue(self):
+        state = {"notified": []}
+        now = 1_800_000_000
+        codex_wake.step(state, {1}, [], now, self.notify, active=True)
+        codex_wake.step(state, set(), [], now + 1, self.notify, active=True)
+        codex_wake.step(state, {2}, [], now + 2, self.notify, active=True)
+        self.assertEqual(self.calls, [])
+        codex_wake.step(state, {2}, [], now + 3, self.notify, active=False)
+        self.assertEqual(self.calls, ["wake"])
+
+    def test_unknown_lifecycle_holds_unread_mail_until_idle_is_known(self):
+        state = {"notified": []}
+        codex_wake.step(state, {2}, [], 1_800_000_000, self.notify, active=None)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(state["mode"], "turn state unknown")
+        codex_wake.step(state, {2}, [], 1_800_000_001, self.notify, active=False)
+        self.assertEqual(self.calls, ["wake"])
+
+    def test_active_turn_defers_until_idle_even_after_quota_reset_and_restart(self):
+        state = {"notified": [], "wake_queued": False}
+        base = 1_800_000_000
+        limited = [{"used_percent": 100, "resets_at": base + 20}]
+        codex_wake.step(state, {7}, limited, base, self.notify, active=True)
+        # A watcher restart carries its persisted queue state, not the mailbox contents.
+        restarted = {"notified": state["notified"], "wake_queued": state["wake_queued"]}
+        codex_wake.step(restarted, {7}, [], base + 50, self.notify, active=True)
+        self.assertEqual(self.calls, [])
+        codex_wake.step(restarted, {7}, [], base + 51, self.notify, active=False)
+        self.assertEqual(self.calls, ["wake"])
+        codex_wake.step(restarted, {7}, [], base + 52, self.notify, active=False)
+        self.assertEqual(self.calls, ["wake"])
+
+    def test_restart_after_queued_wake_does_not_enqueue_duplicate(self):
+        state = {"notified": [], "wake_queued": False}
+        codex_wake.step(state, {7}, [], 1_800_000_000, self.notify)
+        restarted = {"notified": state["notified"], "wake_queued": state["wake_queued"]}
+        codex_wake.step(restarted, {7}, [], 1_800_000_001, self.notify)
+        self.assertEqual(self.calls, ["wake"])
+
+    def test_quota_deferral_survives_restart_and_wakes_after_reset(self):
+        state = {"notified": [], "wake_queued": False}
+        base = 1_800_000_000
+        limited = [{"used_percent": 100, "resets_at": base + 20}]
+        codex_wake.step(state, {8}, limited, base, self.notify)
+        restarted = {"notified": state["notified"], "wake_queued": state["wake_queued"]}
+        codex_wake.step(restarted, {8}, limited, base + 49, self.notify)
+        self.assertEqual(self.calls, [])
+        codex_wake.step(restarted, {8}, limited, base + 50, self.notify)
+        self.assertEqual(self.calls, ["wake"])
 
     def test_clears_notified_when_inbox_is_empty(self):
         state = {"notified": [4, 5]}
