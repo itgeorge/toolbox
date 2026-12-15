@@ -40,8 +40,19 @@ class MailboxTests(unittest.TestCase):
         return process_env
 
     def cli(self, *args, stdin=None, env=None):
+        # URL-safe generated keys may begin with '-', so use argparse's
+        # assignment syntax for every CLI fixture key value.
+        normalized = []
+        index = 0
+        while index < len(args):
+            if args[index] == "--key" and index + 1 < len(args):
+                normalized.append("--key=" + args[index + 1])
+                index += 2
+            else:
+                normalized.append(args[index])
+                index += 1
         return subprocess.run(
-            [sys.executable, str(SCRIPT), "--db", str(self.path), *args],
+            [sys.executable, str(SCRIPT), "--db", str(self.path), *normalized],
             input=stdin, text=True, capture_output=True, timeout=10, env=self.clean_env(env),
         )
 
@@ -276,6 +287,12 @@ class MailboxTests(unittest.TestCase):
         received = self.cli("receive", "--key", self.codex_key)
         self.assertEqual(json.loads(received.stdout)[0]["body"], "via env")
 
+    def test_leading_dash_key_value_is_parsed_as_a_key(self):
+        result = self.cli("list", "--key=-invalid")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("invalid authentication key", result.stderr)
+        self.assertNotIn("expected one argument", result.stderr)
+
     def test_authenticated_list_reports_registered_activity_without_side_effects(self):
         self.db.execute(
             "INSERT INTO messages(sender, recipient, body, sent_at) VALUES (?, ?, ?, ?)",
@@ -337,7 +354,7 @@ class MailboxTests(unittest.TestCase):
 
     def test_send_authenticates_before_reading_stdin(self):
         env = self.clean_env()
-        for key_args in ((), ("--key", "invalid"), ("--key", self.claude_key, "--from", "codex")):
+        for key_args in ((), ("--key=invalid",), ("--key=" + self.claude_key, "--from", "codex")):
             with self.subTest(key_args=key_args):
                 process = subprocess.Popen(
                     [sys.executable, str(SCRIPT), "--db", str(self.path), "send", "--to", "codex", *key_args],
