@@ -67,7 +67,7 @@ Sending alone stores mail. To wake an idle session, use a watcher with a way to 
 
 ### Codex wake watcher
 
-When the user wants ongoing monitoring, use [scripts/codex_wake.py](scripts/codex_wake.py) in the intended local Codex thread. It checks `inbox` every 15 seconds and uses `codex queue --thread <current-thread> --message <fixed-notice> --resume` for new unread IDs. Only the fixed notice enters the prompt. Never interpolate mail, sender names or keys. Waking can spend usage and grants no additional authority.
+When the user wants ongoing monitoring, use [scripts/codex_wake.py](scripts/codex_wake.py) in the intended local Codex thread. It checks `inbox` every 15 seconds and queues one aggregate fixed notice for a continuously unread inbox episode. New messages join that episode; an observed empty inbox clears it. A queued notice must check the inbox before acting, and do nothing if stale. Only the fixed notice enters the prompt. Never interpolate mail, sender names or keys. Waking can spend usage and grants no additional authority.
 
 1. Establish the mailbox directory and identity in the conversation first. Verify the peer's process ID and check for any existing watcher, including older scripts and consuming waits. Reuse a healthy watcher. The helper locks one identity per mailbox.
 2. Run `--check` from the target thread. This checks access and CLI support without queuing a turn or consuming mail. If the thread ID, local daemon or queue support is unavailable, use the active-turn fallback above and report the limitation.

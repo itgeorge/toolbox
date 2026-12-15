@@ -86,14 +86,24 @@ class StepTests(unittest.TestCase):
 
         self.notify = notify
 
-    def test_notifies_only_new_unread_ids_in_batch(self):
+    def test_keeps_legacy_notification_state_as_an_active_episode(self):
         state = {"notified": [1]}
         now = 1_800_000_000
         codex_wake.step(state, {1, 2, 3}, [], now, self.notify)
-        self.assertEqual(self.calls, ["wake"])
+        self.assertEqual(self.calls, [])
         self.assertEqual(state["notified"], [1, 2, 3])
-        codex_wake.step(state, {1, 2, 3}, [], now + 1, self.notify)
+
+    def test_aggregates_new_messages_until_inbox_is_observed_empty(self):
+        state = {"notified": []}
+        now = 1_800_000_000
+        codex_wake.step(state, {1}, [], now, self.notify)
+        codex_wake.step(state, {2, 3}, [], now + 1, self.notify)
+        codex_wake.step(state, {3}, [], now + 2, self.notify)
         self.assertEqual(self.calls, ["wake"])
+        self.assertEqual(state["notified"], [3])
+        codex_wake.step(state, set(), [], now + 3, self.notify)
+        codex_wake.step(state, {4}, [], now + 4, self.notify)
+        self.assertEqual(self.calls, ["wake", "wake"])
 
     def test_clears_notified_when_inbox_is_empty(self):
         state = {"notified": [4, 5]}
@@ -108,14 +118,20 @@ class StepTests(unittest.TestCase):
         codex_wake.step(state, {7}, limited, base, self.notify)
         self.assertEqual(self.calls, [])
         self.assertEqual(state["notified"], [])
+        self.assertFalse(state["wake_queued"])
         codex_wake.step(state, {7}, limited, base + 49, self.notify)
         self.assertEqual(self.calls, [])
         self.assertEqual(state["notified"], [])
         codex_wake.step(state, {7}, limited, base + 50, self.notify)
         self.assertEqual(self.calls, ["wake"])
         self.assertEqual(state["notified"], [7])
+        self.assertTrue(state["wake_queued"])
         codex_wake.step(state, {7}, limited, base + 51, self.notify)
         self.assertEqual(self.calls, ["wake"])
+
+    def test_stale_queued_notice_instructs_inbox_check_before_action(self):
+        self.assertIn("If the inbox is empty", codex_wake.NOTICE)
+        self.assertIn("drain it in one pass", codex_wake.NOTICE)
 
 
 if __name__ == "__main__":
