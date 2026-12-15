@@ -108,7 +108,10 @@ def step(state, ids, windows, now, notify, active=False):
         # through the skill's milestone checks instead of queued interruptions.
         # Unknown lifecycle state is held too, avoiding an unsafe interruption.
         state["mode"] = "active turn" if active else "turn state unknown"
-        state["notified"] = sorted(ids) if queued else []
+        # A wake that led to this turn has been consumed. Clear its episode so
+        # unread mail left when the turn ends can produce one fresh idle wake.
+        state["wake_queued"] = False
+        state["notified"] = []
     elif until > now:
         state["mode"] = "deferred until " + local(until)
         state["wake_queued"] = queued

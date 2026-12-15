@@ -134,6 +134,15 @@ class StepTests(unittest.TestCase):
         self.assertEqual(self.calls, ["wake"])
         self.assertEqual(state["notified"], [2])
 
+    def test_consumed_wake_does_not_suppress_new_mail_after_active_turn(self):
+        state = {"notified": [1], "wake_queued": True}
+        now = 1_800_000_000
+        # A's wake started this active turn; the watcher sees B while it is running.
+        codex_wake.step(state, {2}, [], now, self.notify, active=True)
+        self.assertFalse(state["wake_queued"])
+        codex_wake.step(state, {2}, [], now + 1, self.notify, active=False)
+        self.assertEqual(self.calls, ["wake"])
+
     def test_inbox_empty_then_refilled_during_same_active_turn_does_not_queue(self):
         state = {"notified": []}
         now = 1_800_000_000
