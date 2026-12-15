@@ -104,24 +104,41 @@ class StepTests(unittest.TestCase):
 
         self.notify = notify
 
-    def test_keeps_legacy_notification_state_as_an_active_episode(self):
+    def test_keeps_legacy_queued_ids_as_the_restart_baseline(self):
         state = {"notified": [1]}
         now = 1_800_000_000
         codex_wake.step(state, {1, 2, 3}, [], now, self.notify)
         self.assertEqual(self.calls, [])
-        self.assertEqual(state["notified"], [1, 2, 3])
+        self.assertEqual(state["wake_ids"], [1])
 
-    def test_aggregates_new_messages_until_inbox_is_observed_empty(self):
+    def test_keeps_partial_batch_until_consumed_then_wakes_new_batch(self):
         state = {"notified": []}
         now = 1_800_000_000
         codex_wake.step(state, {1}, [], now, self.notify)
-        codex_wake.step(state, {2, 3}, [], now + 1, self.notify)
-        codex_wake.step(state, {3}, [], now + 2, self.notify)
+        codex_wake.step(state, {1, 2}, [], now + 1, self.notify)
+        codex_wake.step(state, {1}, [], now + 2, self.notify)
         self.assertEqual(self.calls, ["wake"])
-        self.assertEqual(state["notified"], [3])
-        codex_wake.step(state, set(), [], now + 3, self.notify)
-        codex_wake.step(state, {4}, [], now + 4, self.notify)
+        codex_wake.step(state, {2, 3}, [], now + 3, self.notify)
+        codex_wake.step(state, {3}, [], now + 4, self.notify)
         self.assertEqual(self.calls, ["wake", "wake"])
+        codex_wake.step(state, set(), [], now + 5, self.notify)
+        codex_wake.step(state, {4}, [], now + 6, self.notify)
+        self.assertEqual(self.calls, ["wake", "wake", "wake"])
+
+    def test_new_disjoint_mail_after_unobserved_active_turn_is_not_lost(self):
+        state = {"wake_queued": True, "wake_ids": [1], "notified": [1]}
+        codex_wake.step(state, {2}, [], 1_800_000_000, self.notify, active=False)
+        self.assertEqual(self.calls, ["wake"])
+        self.assertEqual(state["wake_ids"], [2])
+
+    def test_same_queued_ids_do_not_retrigger_after_active_turns(self):
+        state = {"wake_queued": True, "wake_ids": [1], "notified": [1]}
+        now = 1_800_000_000
+        codex_wake.step(state, {1}, [], now, self.notify, active=True)
+        codex_wake.step(state, {1}, [], now + 1, self.notify, active=False)
+        codex_wake.step(state, {1}, [], now + 2, self.notify, active=True)
+        codex_wake.step(state, {1}, [], now + 3, self.notify, active=False)
+        self.assertEqual(self.calls, [])
 
     def test_active_turn_collects_mail_without_queue_then_wakes_when_idle(self):
         state = {"notified": []}
@@ -178,7 +195,8 @@ class StepTests(unittest.TestCase):
     def test_restart_after_queued_wake_does_not_enqueue_duplicate(self):
         state = {"notified": [], "wake_queued": False}
         codex_wake.step(state, {7}, [], 1_800_000_000, self.notify)
-        restarted = {"notified": state["notified"], "wake_queued": state["wake_queued"]}
+        restarted = {"notified": state["notified"], "wake_ids": state["wake_ids"],
+                     "wake_queued": state["wake_queued"]}
         codex_wake.step(restarted, {7}, [], 1_800_000_001, self.notify)
         self.assertEqual(self.calls, ["wake"])
 

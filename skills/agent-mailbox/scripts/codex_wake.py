@@ -96,37 +96,40 @@ def delay_until(windows):
 
 
 def step(state, ids, windows, now, notify, active=False):
-    queued = bool(state.get("wake_queued") or state.get("notified"))
+    wake_ids = set(state.get("wake_ids") or state.get("notified", []))
+    queued = bool(state.get("wake_queued") or wake_ids)
     until = delay_until(windows)
     state["mode"] = "watching"
     if not ids:
         # An observed empty inbox ends the aggregate notification episode.
         state["wake_queued"] = False
+        state["wake_ids"] = []
         state["notified"] = []
-    elif active is not False:
-        # Keep new unread mail for an idle transition; active turns are steered
-        # through the skill's milestone checks instead of queued interruptions.
-        # Unknown lifecycle state is held too, avoiding an unsafe interruption.
-        state["mode"] = "active turn" if active else "turn state unknown"
-        # A wake that led to this turn has been consumed. Clear its episode so
-        # unread mail left when the turn ends can produce one fresh idle wake.
-        state["wake_queued"] = False
-        state["notified"] = []
-    elif until > now:
-        state["mode"] = "deferred until " + local(until)
-        state["wake_queued"] = queued
-        state["notified"] = sorted(ids) if queued else []
-    elif not queued:
-        state["last_wake"] = notify()
-        state["last_wake_at"] = local(now)
-        state["wake_queued"] = True
-        queued = True
-        state["notified"] = sorted(ids)
     else:
-        # Keep one wake for the whole continuously unread episode, including
-        # messages added while the queued or active turn is catching up.
-        state["wake_queued"] = True
-        state["notified"] = sorted(ids)
+        # A previous queued batch stays active while any of its IDs remain
+        # unread. A disjoint set means that batch was consumed; new mail can
+        # then get its own wake, even if the inbox never appeared empty.
+        if queued and not (ids & wake_ids):
+            queued = False
+            wake_ids = set()
+        if active is not False:
+            # Keep new unread mail for an idle transition; active turns are steered
+            # through the skill's milestone checks instead of queued interruptions.
+            # Unknown lifecycle state is held too, avoiding an unsafe interruption.
+            state["mode"] = "active turn" if active else "turn state unknown"
+        elif until > now:
+            state["mode"] = "deferred until " + local(until)
+        elif not queued:
+            state["last_wake"] = notify()
+            state["last_wake_at"] = local(now)
+            queued = True
+            wake_ids = set(ids)
+        else:
+            # Keep one wake for this unread batch while any original ID remains.
+            pass
+        state["wake_queued"] = queued
+        state["wake_ids"] = sorted(wake_ids)
+        state["notified"] = sorted(wake_ids)
 
 
 def enqueue(exe, thread):
@@ -224,7 +227,8 @@ def main():
         if old.get("thread") == thread:
             state["notified"] = old.get("notified", [])
             # Preserve the in-flight wake episode across watcher restarts.
-            state["wake_queued"] = bool(state["wake_queued"] or state["notified"])
+            state["wake_ids"] = old.get("wake_ids", old.get("notified", []))
+            state["wake_queued"] = bool(state["wake_queued"] or state["wake_ids"])
 
         def save():
             state["checked"] = local(time.time())
