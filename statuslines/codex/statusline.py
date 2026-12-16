@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Codex CLI MCP statusline provider modeled after the Antigravity statusline.
 
-Displays:
-  Line 1: Active model (+ reasoning level) and workspace path
-  Line 2: Session/Weekly quota remaining with local reset times and Context usage
+Displays a single combined footer line (so it fits in both default alt-screen
+and `--no-alt-screen` inline mode):
+  Active model (+ reasoning level), workspace path, Session/Weekly quota
+  remaining with local reset times, and Context usage.
 """
 
 from datetime import datetime
@@ -255,7 +256,7 @@ def render_context(ctx, model=None):
     }
 
 
-def render_info_row(thread):
+def render_info_items(thread):
     model = as_dict(thread.get("model"))
     model_name = model.get("display_name") or model.get("id") or "Codex"
     reasoning = model.get("reasoning_level")
@@ -282,14 +283,10 @@ def render_info_row(thread):
         items.append({"type": "text", "props": {"color": "status-metadata"}, "children": ["·"]})
         items.append({"type": "text", "props": {"color": "status-path"}, "children": [cwd]})
 
-    return {
-        "type": "row",
-        "props": {"gap": 1, "rowGap": 0, "wrap": "wrap"},
-        "children": items,
-    }
+    return items
 
 
-def render_usage_row(state, now_local=None):
+def render_usage_segments(state, now_local=None):
     account = as_dict(state.get("account"))
     thread = as_dict(state.get("thread"))
     model = as_dict(thread.get("model"))
@@ -352,32 +349,23 @@ def render_usage_row(state, now_local=None):
     if ctx_node is not None:
         segments.append(ctx_node)
 
-    children = []
-    for i, seg in enumerate(segments):
-        if i > 0:
-            children.append(
-                {"type": "text", "props": {"color": "status-metadata"}, "children": ["|"]}
-            )
-        children.append(seg)
-
-    return {
-        "type": "row",
-        "props": {"gap": 1, "rowGap": 0, "wrap": "wrap"},
-        "children": children,
-    }
+    return segments
 
 
 def render(state, now_local=None):
     """Return the Codex statusline UI tree for this resource read's thread."""
     state = as_dict(state)
     thread = as_dict(state.get("thread"))
+    children = render_info_items(thread)
+    for seg in render_usage_segments(state, now_local=now_local):
+        children.append(
+            {"type": "text", "props": {"color": "status-metadata"}, "children": ["|"]}
+        )
+        children.append(seg)
     return {
-        "type": "col",
-        "props": {"gap": 0},
-        "children": [
-            render_info_row(thread),
-            render_usage_row(state, now_local=now_local),
-        ],
+        "type": "row",
+        "props": {"gap": 1, "rowGap": 0, "wrap": "wrap"},
+        "children": children,
     }
 
 

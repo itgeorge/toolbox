@@ -87,10 +87,10 @@ class TestCodexStatusline(unittest.TestCase):
         }
 
         tree = statusline.render(state, now_local=now)
-        lines = flatten_text(tree).splitlines()
-        self.assertEqual(lines[0], "gpt-6.1-sol (high) · ~/toolbox")
+        self.assertEqual(tree["type"], "row")
         self.assertEqual(
-            lines[1],
+            flatten_text(tree),
+            f"gpt-6.1-sol (high) · ~/toolbox | "
             f"Session: 65% left (resets {same_day.strftime('%H:%M')}) | "
             f"Weekly: 34% left (resets {later_week.strftime('%a %H:%M')}) | "
             f"Context: 42%/1M",
@@ -125,9 +125,10 @@ class TestCodexStatusline(unittest.TestCase):
             },
         }
         tree = statusline.render(state)
-        lines = flatten_text(tree).splitlines()
-        self.assertEqual(lines[0], "gpt-6.1-sol")
-        self.assertEqual(lines[1], "Usage: waiting for quota… | Context: 50%/258k")
+        self.assertEqual(
+            flatten_text(tree),
+            "gpt-6.1-sol | Usage: waiting for quota… | Context: 50%/258k",
+        )
 
     def test_new_thread_falls_back_to_models_cache(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -156,9 +157,10 @@ class TestCodexStatusline(unittest.TestCase):
                     },
                 }
                 tree = statusline.render(state)
-                lines = flatten_text(tree).splitlines()
-                self.assertEqual(lines[0], "GPT-6.1-Sol (high) · /tmp")
-                self.assertEqual(lines[1], "Usage: waiting for quota… | Context: 0%/500k")
+                self.assertEqual(
+                    flatten_text(tree),
+                    "GPT-6.1-Sol (high) · /tmp | Usage: waiting for quota… | Context: 0%/500k",
+                )
             finally:
                 if prev is None:
                     os.environ.pop("CODEX_HOME", None)
@@ -168,9 +170,7 @@ class TestCodexStatusline(unittest.TestCase):
     def test_empty_and_malformed_state_does_not_crash(self):
         for bad in ({}, None, {"account": None, "thread": None}):
             tree = statusline.render(bad)
-            lines = flatten_text(tree).splitlines()
-            self.assertEqual(lines[0], "Codex")
-            self.assertEqual(lines[1], "Usage: waiting for quota…")
+            self.assertEqual(flatten_text(tree), "Codex | Usage: waiting for quota…")
 
     def test_mcp_stdio_protocol_roundtrip(self):
         script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "statusline.py")
@@ -242,9 +242,10 @@ class TestCodexStatusline(unittest.TestCase):
         self.assertEqual(contents[0]["uri"], statusline.URI)
         self.assertEqual(contents[0]["mimeType"], "application/json")
         tree = json.loads(contents[0]["text"])
-        lines = flatten_text(tree).splitlines()
-        self.assertEqual(lines[0], "gpt-6.1-sol · /tmp")
-        self.assertEqual(lines[1], "Session: 10% left | Context: 88%/258k")
+        self.assertEqual(
+            flatten_text(tree),
+            "gpt-6.1-sol · /tmp | Session: 10% left | Context: 88%/258k",
+        )
 
 
 if __name__ == "__main__":
